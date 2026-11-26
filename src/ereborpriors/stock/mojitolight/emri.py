@@ -40,7 +40,7 @@ class EMRIPrior(GFBasePrior):
         priors_in = {
             "log_m1": UniformDistribution(np.log(1e5).item(), np.log(10**7.3).item(), name="log primary mass", latex_label=r"$\log m_1$", unit=None),
             "m2": UniformDistribution(1.0, 200.0, name="secondary mass", latex_label=r"$m_2$", unit=r"$M_\odot$"),
-            "a": UniformDistribution(-1 + EPS, 1 - EPS, name="primary spin", latex_label=r"$a$", unit=None),
+            "a": UniformDistribution(-0.999 + EPS, 0.999 - EPS, name="primary spin", latex_label=r"$a$", unit=None),
             "p0": UniformDistribution(1.0, 20.0, name="initial semi-latus rectum", latex_label=r"$p_{0}$", unit=None),
             "e0": UniformDistribution(0.0, 0.8, name="initial eccentricity", latex_label=r"$e_{0}$", unit=None),
             "d_L": UniformInComovingVolume(0.1, 10, name="luminosity distance", latex_label=r"$d_L$", unit=r"$\rm Gpc$"),
