@@ -3,6 +3,7 @@ Base class for all priors in the Erebors Priors package.
 """
 
 from __future__ import annotations
+import logging
 import typing
 import yaml
 import matplotlib.pyplot as plt
@@ -14,6 +15,9 @@ from eryn.utils.periodic import PeriodicContainer
 
 from ereborpriors import priors
 from ereborpriors.io import _Loader, _yaml_safe
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 PRIOR_MODULES = [eryn.priors, priors]
 
@@ -137,6 +141,8 @@ class GFBasePrior(ProbDistContainer):
         """
         super().__init__(priors_in=priors_in, use_cupy=use_cupy, return_gpu=return_gpu)
         self.branch_name = branch_name
+
+        logger.info(f"Initialized {__class__.__name__} with branch name '{branch_name}' and priors: {list(priors_in.keys())}")
 
     @property
     def kwargs(self) -> dict[str, typing.Any]:

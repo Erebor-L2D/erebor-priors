@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+import logging
 import typing
 
 import numpy as np
@@ -7,7 +9,10 @@ from eryn.utils.transform import TransformContainer
 
 from ereborpriors.base import GFBasePrior
 from ereborpriors.priors import UniformInComovingVolume
-from ereborpriors.utility import EPS, over_thousands, times_thousands, total_mass_mass_ratio_to_component_masses, component_masses_to_total_mass_mass_ratio
+from ereborpriors.utility import EPS, over_thousands, times_thousands, total_mass_mass_ratio_to_component_masses, component_masses_to_total_mass_mass_ratio, build_sky_transformations
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 class MBHBPrior(GFBasePrior):
     """
@@ -15,20 +20,44 @@ class MBHBPrior(GFBasePrior):
     """
 
     branch_name = "mbh"
+    
+    def __init__(self, branch_name, priors_in, use_cupy = False, return_gpu = False, frame: str = "ssb", orbits: typing.Optional[typing.Any] = None, reference_time: typing.Optional[float] = None):
+        super().__init__(branch_name, priors_in, use_cupy, return_gpu)
+
+        if frame not in ("ssb", "lisa"):
+            raise ValueError(f"Invalid frame '{frame}': must be 'ssb' or 'lisa'.")
+        if frame == "lisa" and (orbits is None or reference_time is None):
+            raise ValueError("For 'lisa' frame, both 'orbits' and 'reference_time' must be provided.")
+
+        logger.info(f"The prior is set to use the '{frame}' frame of reference.")
+
+        if frame == "lisa":
+            self.to_lisa_frame, self.from_lisa_frame = build_sky_transformations(orbits, reference_time)
+            logger.info("Sky transformations for LISA frame have been set up.")
+        else:
+            self.to_lisa_frame = None
+            self.from_lisa_frame = None
+
+        self.frame = frame
+    
 
     @classmethod
-    def prior_factory(cls, observation_time: float) -> MBHBPrior:
+    def prior_factory(cls, observation_time: float, frame: str = "ssb", orbits: typing.Optional[typing.Any] = None, reference_time: typing.Optional[float] = None, **kwargs) -> MBHBPrior:
         """
         Factory method to create an instance of MBHBPrior.
 
         Args:
             observation_time (float): The observation time for the MBHB prior.
+            frame (str): The frame of reference, either 'ssb' or 'lisa'. Default is 'ssb'.
+            orbits (typing.Optional[typing.Any]): The ``lisatools`` orbits information, required if frame is 'lisa'.
+            reference_time (typing.Optional[float]): The reference time, required if frame is 'lisa'.
+            kwargs: Additional keyword arguments to pass to the constructor.
 
         Returns:
             MBHBPrior: An instance of MBHBPrior.
         """
         priors_in = cls.build_priors(cls, observation_time)
-        return cls(branch_name=cls.branch_name, priors_in=priors_in)
+        return cls(branch_name=cls.branch_name, priors_in=priors_in, frame=frame, orbits=orbits, reference_time=reference_time, **kwargs)
 
     def build_priors(self, observation_time: float) -> dict[str, typing.Any]:
         """
@@ -97,6 +126,15 @@ class MBHBPrior(GFBasePrior):
             "delta": np.sin,
             ("m1", "m2"): component_masses_to_total_mass_mass_ratio,
         }
+
+        if self.frame == "lisa":
+            forward_transforms.update({
+                ("t_c", "alpha", "delta", "psi"): self.from_lisa_frame,
+            }) # sample in the lisa frame, transform to ssb frame for likelihood evaluation
+            inverse_transforms.update({
+                ("t_c", "alpha", "delta", "psi"): self.to_lisa_frame,
+            }) # sample in the lisa frame, transform to ssb frame for likelihood evaluation
+
 
         transform_container = TransformContainer(
             input_basis=self.get_input_basis(),
