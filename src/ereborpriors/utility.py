@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 import typing
+from scipy.optimize import brentq
 try:
     import cupy as cp # type: ignore
 except (ModuleNotFoundError, ImportError):
@@ -12,7 +13,6 @@ except (ModuleNotFoundError, ImportError):
 
 try:
     import few
-    from few.utils.geodesic import get_separatrix
     from few.trajectory.inspiral import EMRIInspiral
     from few.utils.constants import YRSID_SI
     few_here = True
@@ -195,15 +195,38 @@ def couple_spin_sign(a, xI0):
     xI0 = 1.0
     return a, xI0
 
+
+def _plunge_p(traj: EMRIInspiral, a: float, e: float, xI: float) -> float:
+    """Radius at FEW's forward stopping surface for this trajectory model."""
+    buffer = traj.separatrix_buffer_dist
+    if traj.enforce_schwarz_sep:
+        return 6 + 2 * e + buffer
+    return traj.func.min_p(e=e, x=xI, a=a, separatrix_buffer=buffer)
+
+def wrap_angle(angle: float | np.ndarray, period: float = 2 * np.pi) -> float | np.ndarray:
+    """
+    Wrap an angle to the range [0, period).
+
+    Args:
+        angle (float | np.ndarray): Angle(s) to be wrapped.
+        period (float): The period to wrap the angle to. Default is 2*pi.
+
+    Returns:
+        float | np.ndarray: Wrapped angle(s).
+    """
+    wrapped = np.remainder(angle, period)
+    return np.where(wrapped == period, 0.0, wrapped)
+
+
 def evolve_emri_forward(m1: float, m2: float, a: float, p0: float, e0: float, xI: float, Phi_phi: float, Phi_theta: float, Phi_r: float, traj: EMRIInspiral, err: float=1e-11) -> tuple[float, float, float, float, float, float]:
     """
-    Map the EMRI parameters back in time from the initial conditions at t=0.
+    Map the EMRI parameters forward in time from the initial conditions at t=0.
 
     Args:
         m1 (float): Mass of the primary black hole.
         m2 (float): Mass of the secondary black hole.
         a (float): Spin of the primary black hole.
-        p0 (float): Initial semimalatus rectum.
+        p0 (float): Initial semi-latus rectum.
         e0 (float): Initial eccentricity.
         xI (float): Inclination parameter.
         Phi_phi (float): Azimuthal phase.
@@ -213,26 +236,45 @@ def evolve_emri_forward(m1: float, m2: float, a: float, p0: float, e0: float, xI
         err (float): Error tolerance for the numerical integration.
 
     Returns:
-        tuple[float, float, float, float, float, float]: Initial conditions at t=0 for p0, e0, xI, Phi_phi, Phi_theta, and Phi_r.
+        tuple[float, float, float, float, float, float]: Final conditions at plunge time for t, e, xI, Phi_phi, Phi_theta, and Phi_r.
     """
 
-    T = 3.0
+    max_years = 3.0
+    traj(m1, m2, a, p0, e0, xI, Phi_phi0=Phi_phi, Phi_theta0=Phi_theta,
+         Phi_r0=Phi_r, T=max_years, integrate_backwards=False, err=err)
 
-    t, p_forward, e_forward, xI_forward, Phi_phi_forward, Phi_theta_forward, Phi_r_forward = traj(m1, m2, a, p0, e0, xI, Phi_phi, Phi_theta, Phi_r, T=T, integrate_backwards=False, err=err)
+    # Final p is omitted from the sampled coordinates. Even a small residual
+    # in FEW's stopping event can dephase a long inverse trajectory. Refine the
+    # crossing on the last accepted integration step, keeping all outputs coeval.
+    integrator = traj.inspiral_generator
 
-    pf, ef, xIf, Phi_phif, Phi_thetaf, Phi_rf = p_forward[-1], e_forward[-1], xI_forward[-1], Phi_phi_forward[-1], Phi_theta_forward[-1], Phi_r_forward[-1]
+    def distance_to_plunge(t):
+        state = integrator.eval_integrator_spline(np.array([t]))[0]
+        p, e, x = integrator.get_pex(state)
+        return p - _plunge_p(traj, a, e, x)
 
-    return pf, ef, xIf, Phi_phif, Phi_thetaf, Phi_rf
+    t_left, t_right = traj.integrator_spline_t[-2:]
+    t_right = min(t_right, max_years * YRSID_SI)
+    if distance_to_plunge(t_right) > 0:
+        raise ValueError(f"Forward trajectory did not reach plunge within {max_years} years.")
+    tf = brentq(distance_to_plunge, t_left, t_right, xtol=1e-12)
+    state = integrator.eval_integrator_spline(np.array([tf]))[0]
+    _, ef, xf = integrator.get_pex(state)
+    return tf / YRSID_SI, ef, xf, *wrap_angle(state[3:6], 2 * np.pi)
 
-def evolve_emri_backwards(m1: float, m2: float, a: float, plunge_time: float, ef: float, xI: float, Phi_phi: float, Phi_theta: float, Phi_r: float, traj: EMRIInspiral, err: float=1e-11) -> tuple[float, float, float, float, float, float]:
+def evolve_emri_backward(m1: float, m2: float, a: float, plunge_time: float, ef: float, xI: float, Phi_phi: float, Phi_theta: float, Phi_r: float, traj: EMRIInspiral, err: float=1e-11) -> tuple[float, float, float, float, float, float]:
     """
     Map the EMRI parameters back in time to the initial conditions at t=0.
+
+    Supply the final FEW trajectory phases, wrapped or unwrapped. The returned
+    phases use the initial-condition convention for FEW. With wrapped inputs,
+    reduce the recovered angles modulo 2*pi to obtain values in [0, 2*pi).
 
     Args:
         m1 (float): Mass of the primary black hole.
         m2 (float): Mass of the secondary black hole.
         a (float): Spin of the primary black hole.
-        plunge_time (float): Time until plunge in seconds.
+        plunge_time (float): Time until plunge in years.
         ef (float): Final eccentricity.
         xI (float): Inclination parameter.
         Phi_phi (float): Azimuthal phase.
@@ -244,17 +286,51 @@ def evolve_emri_backwards(m1: float, m2: float, a: float, plunge_time: float, ef
     Returns:
         tuple[float, float, float, float, float, float]: Initial conditions at t=0 for p0, e0, xI, Phi_phi, Phi_theta, and Phi_r.
     """
-    pf = traj.inspiral_generator.func.separatrix_buffer_dist + get_separatrix(a, ef, xI) + 1e-6
-    
-    plunge_time = plunge_time / YRSID_SI  # convert plunge time from seconds to years
-    t_back, p_back, e_back, xI_back, Phi_phi_back, Phi_theta_back, Phi_r_back = traj(m1, m2, a, pf, ef, xI, Phi_phi, Phi_theta, Phi_r, T=plunge_time, integrate_backwards=True, err=err)
+    pf = _plunge_p(traj, a, ef, xI)
+    # Starting at zero gives signed phase increments independent of the sampled
+    # phase offsets. FEW already reverses all three frequencies on this leg.
+    t, p, e, x, dphi, dtheta, dr = traj(
+        m1, m2, a, pf, ef, xI, T=plunge_time,
+        integrate_backwards=True, err=err,
+    )
+    if not np.isclose(t[-1], plunge_time * YRSID_SI, rtol=1e-12, atol=0):
+        raise ValueError("Backward trajectory ended before the requested duration.")
 
-    p0, e0, xI0, Phi_phi0, Phi_theta0, Phi_r0 = p_back[0], e_back[0], xI_back[0], Phi_phi_back[0], Phi_theta_back[0], Phi_r_back[0]
-
-    return p0, e0, xI0, Phi_phi0, Phi_theta0, Phi_r0
+    phi0 = Phi_phi + dphi[-1]
+    if x[-1] == -1:
+        # EMRIInspiral negates the input Phi_phi0 for x == -1.
+        phi0 = -phi0
+    return p[-1], e[-1], x[-1], *wrap_angle([phi0, Phi_theta + dtheta[-1], Phi_r + dr[-1]], 2 * np.pi)
 
 def evolve_emris_forward(m1: np.ndarray, m2: np.ndarray, a: np.ndarray, p0: np.ndarray, e0: np.ndarray, xI: np.ndarray, Phi_phi: np.ndarray, Phi_theta: np.ndarray, Phi_r: np.ndarray, traj: EMRIInspiral, err: float=1e-11) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
+    Map initial conditions to FEW plunge times and trajectory phases for a batch of sources.
+
+    Args:
+        m1 (np.ndarray): Masses of the primary black holes.
+        m2 (np.ndarray): Masses of the secondary black holes.
+        a (np.ndarray): Spins of the primary black holes.
+        p0 (np.ndarray): Initial semi-latus rectum of each source.
+        e0 (np.ndarray): Initial eccentricities.
+        xI (np.ndarray): Inclination parameters for each source.
+        Phi_phi (np.ndarray): Azimuthal phases for each source.
+        Phi_theta (np.ndarray): Polar phases for each source.
+        Phi_r (np.ndarray): Radial phases for each source.
+        traj (EMRIInspiral): Trajectory object containing the evolution information.
+        err (float): Error tolerance for the numerical integration.
+
+    Returns:
+        Masses, spin, plunge time in seconds, final eccentricity, inclination
+        parameter and three unwrapped FEW trajectory phases for each source.
+    """
+    t_out, e_out, xI_out, Phi_phi_out, Phi_theta_out, Phi_r_out = np.empty((6, len(m1)))
+    for i in range(len(m1)):
+        t_out[i], e_out[i], xI_out[i], Phi_phi_out[i], Phi_theta_out[i], Phi_r_out[i] = evolve_emri_forward(m1[i], m2[i], a[i], p0[i], e0[i], xI[i], Phi_phi[i], Phi_theta[i], Phi_r[i], traj, err=err)
+
+    return m1, m2, a, t_out, e_out, xI_out, Phi_phi_out, Phi_theta_out, Phi_r_out
+
+def evolve_emris_backward(m1: np.ndarray, m2: np.ndarray, a: np.ndarray, plunge_time: np.ndarray, ef: np.ndarray, xI: np.ndarray, Phi_phi: np.ndarray, Phi_theta: np.ndarray, Phi_r: np.ndarray, traj: EMRIInspiral, err: float=1e-11) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """
     Map the EMRI parameters back in time to the initial conditions at t=0 for a batch of sources.
 
     Args:
@@ -273,35 +349,8 @@ def evolve_emris_forward(m1: np.ndarray, m2: np.ndarray, a: np.ndarray, p0: np.n
     Returns:
         tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]: Initial conditions at t=0 for m1, m2, a, p0, e0, xI0, Phi_phi0, Phi_theta0, and Phi_r0 for each source.
     """
-    p_out, e_out, xI_out, Phi_phi_out, Phi_theta_out, Phi_r_out = np.empty_like(m1), np.empty_like(m1), np.empty_like(m1), np.empty_like(m1), np.empty_like(m1), np.empty_like(m1)
+    p0_out, e0_out, xI0_out, Phi_phi0_out, Phi_theta0_out, Phi_r0_out = np.empty((6, len(m1)))
     for i in range(len(m1)):
-        p_out[i], e_out[i], xI_out[i], Phi_phi_out[i], Phi_theta_out[i], Phi_r_out[i] = evolve_emri_backwards(m1[i], m2[i], a[i], p0[i], e0[i], xI[i], Phi_phi[i], Phi_theta[i], Phi_r[i], traj, err=err)
-
-    return m1, m2, a, p_out, e_out, xI_out, Phi_phi_out, Phi_theta_out, Phi_r_out
-
-def evolve_emris_backwards(m1: np.ndarray, m2: np.ndarray, a: np.ndarray, plunge_time: np.ndarray, ef: np.ndarray, xI: np.ndarray, Phi_phi: np.ndarray, Phi_theta: np.ndarray, Phi_r: np.ndarray, traj: EMRIInspiral, err: float=1e-11) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Map the EMRI parameters back in time to the initial conditions at t=0 for a batch of sources.
-
-    Args:
-        m1 (np.ndarray): Masses of the primary black holes.
-        m2 (np.ndarray): Masses of the secondary black holes.
-        a (np.ndarray): Spins of the primary black holes.
-        plunge_time (np.ndarray): Times until plunge for each source.
-        ef (np.ndarray): Final eccentricities for each source.
-        xI (np.ndarray): Inclination parameters for each source.
-        Phi_phi (np.ndarray): Azimuthal phases for each source.
-        Phi_theta (np.ndarray): Polar phases for each source.
-        Phi_r (np.ndarray): Radial phases for each source.
-        traj (EMRIInspiral): Trajectory object containing the evolution information.
-        err (float): Error tolerance for the numerical integration.
-
-    Returns:
-        tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]: Initial conditions at t=0 for m1, m2, a, p0, e0, xI0, Phi_phi0, Phi_theta0, and Phi_r0 for each source.
-    """
-    p0_out, e0_out, xI0_out, Phi_phi0_out, Phi_theta0_out, Phi_r0_out = np.empty_like(m1), np.empty_like(m1), np.empty_like(m1), np.empty_like(m1), np.empty_like(m1), np.empty_like(m1)
-    for i in range(len(m1)):
-        p0_out[i], e0_out[i], xI0_out[i], Phi_phi0_out[i], Phi_theta0_out[i], Phi_r0_out[i] = evolve_emri_backwards(m1[i], m2[i], a[i], plunge_time[i], ef[i], xI[i], Phi_phi[i], Phi_theta[i], Phi_r[i], traj, err=err)
+        p0_out[i], e0_out[i], xI0_out[i], Phi_phi0_out[i], Phi_theta0_out[i], Phi_r0_out[i] = evolve_emri_backward(m1[i], m2[i], a[i], plunge_time[i], ef[i], xI[i], Phi_phi[i], Phi_theta[i], Phi_r[i], traj, err=err)
 
     return m1, m2, a, p0_out, e0_out, xI0_out, Phi_phi0_out, Phi_theta0_out, Phi_r0_out
-

@@ -1,13 +1,13 @@
 from __future__ import annotations
 import typing
-
+from functools import partial
 import numpy as np
 from eryn.priors import UniformDistribution, CosineUniform, SineUniform, LogUniform
 from eryn.utils.transform import TransformContainer
 
 from ereborpriors.base import GFBasePrior
 from ereborpriors.priors import UniformInComovingVolume
-from ereborpriors.utility import EPS, over_thousands, times_thousands, total_mass_mass_ratio_to_component_masses, component_masses_to_total_mass_mass_ratio, decouple_spin_sign, couple_spin_sign
+from ereborpriors.utility import EPS, decouple_spin_sign, couple_spin_sign, evolve_emris_forward, evolve_emris_backward
 
 class EMRIPrior(GFBasePrior):
     """
@@ -16,18 +16,37 @@ class EMRIPrior(GFBasePrior):
 
     branch_name = "emri"
 
+    def __init__(self, branch_name: str = "emri", priors_in: dict[str, typing.Any] | None = None, sample_final_quantities: bool = False, **kwargs) -> None:
+        """
+        Initialize the EMRIPrior class.
+
+        Args:
+            branch_name (str): The name of the branch. Default is "emri".
+            priors_in (dict[str, typing.Any] | None): A dictionary containing the priors for the EMRI prior. Default is None.
+            sample_final_quantities (bool): Whether to sample final quantities. Default is False.
+            **kwargs: Additional keyword arguments.
+        """
+        super().__init__(branch_name=branch_name, priors_in=priors_in, **kwargs)
+
+        self.sample_final_quantities = sample_final_quantities
+        if self.sample_final_quantities:
+            from few.trajectory.inspiral import EMRIInspiral
+            from few.trajectory.ode import KerrEccEqFlux
+
+            self.traj = EMRIInspiral(func=KerrEccEqFlux)
+
     @classmethod
-    def prior_factory(cls) -> EMRIPrior:
+    def prior_factory(cls, sample_final_quantities: bool = False) -> EMRIPrior:
         """
         Factory method to create an instance of EMRIPrior.
  
         Returns:
             EMRIPrior: An instance of EMRIPrior.
         """
-        priors_in = cls.build_priors(cls)
-        return cls(branch_name=cls.branch_name, priors_in=priors_in)
+        priors_in = cls.build_priors(cls, sample_final_quantities)
+        return cls(branch_name=cls.branch_name, priors_in=priors_in, sample_final_quantities=sample_final_quantities)
 
-    def build_priors(self,) -> dict[str, typing.Any]:
+    def build_priors(self, sample_final_quantities: bool = False) -> dict[str, typing.Any]:
         """
         Builds the priors for the EMRI prior.
 
@@ -41,16 +60,36 @@ class EMRIPrior(GFBasePrior):
             "log_m1": UniformDistribution(np.log(1e5).item(), np.log(10**7.3).item(), name="log primary mass", latex_label=r"$\log m_1$", unit=None),
             "m2": UniformDistribution(1.0, 200.0, name="secondary mass", latex_label=r"$m_2$", unit=r"$M_\odot$"),
             "a": UniformDistribution(-0.999 + EPS, 0.999 - EPS, name="primary spin", latex_label=r"$a$", unit=None),
+        }
+        if sample_final_quantities:
+            priors_in.update({
+                "T_pl": UniformDistribution(0.65, 2.7, name="plunge time", latex_label=r"$T_{\rm plunge}$", unit=r"$\rm yr$"),
+                "e_f": UniformDistribution(0.0, 0.3, name="final eccentricity", latex_label=r"$e_f$", unit=None),
+            })
+        else:
+            priors_in.update({
             "p0": UniformDistribution(1.0, 20.0, name="initial semi-latus rectum", latex_label=r"$p_{0}$", unit=None),
             "e0": UniformDistribution(0.0, 0.8, name="initial eccentricity", latex_label=r"$e_{0}$", unit=None),
+            })
+        priors_in.update({
             "d_L": UniformInComovingVolume(0.1, 10, name="luminosity distance", latex_label=r"$d_L$", unit=r"$\rm Gpc$"),
             "cos_qK":  UniformDistribution(-1 + EPS, 1 - EPS, name="cos polar angle", latex_label=r"$\cos \theta_{\rm K}$", unit=None),
             "phiK": UniformDistribution(0, 2 * np.pi, name="azimuthal angle", latex_label=r"$\phi_{\rm K}$", unit=r"$\rm rad$", boundary="periodic"),
-            "Phi_phi0": UniformDistribution(0, 2 * np.pi, name="initial azimuthal phase", latex_label=r"$\Phi_{\phi_0}$", unit=r"$\rm rad$", boundary="periodic"),
-            "Phi_r0": UniformDistribution(0, 2 * np.pi, name="initial radial phase", latex_label=r"$\Phi_{r_0}$", unit=r"$\rm rad$", boundary="periodic"),
+        })
+        if sample_final_quantities:
+            priors_in.update({
+            "Phi_phi_f": UniformDistribution(0, 2 * np.pi, name="Final azimuthal phase", latex_label=r"$\Phi_{\phi_f}$", unit=r"$\rm rad$", boundary="periodic"),
+            "Phi_r_f": UniformDistribution(0, 2 * np.pi, name="Final radial phase", latex_label=r"$\Phi_{r_f}$", unit=r"$\rm rad$", boundary="periodic"),
+            })
+        else:
+            priors_in.update({
+                "Phi_phi0": UniformDistribution(0, 2 * np.pi, name="initial azimuthal phase", latex_label=r"$\Phi_{\phi_0}$", unit=r"$\rm rad$", boundary="periodic"),
+                "Phi_r0": UniformDistribution(0, 2 * np.pi, name="initial radial phase", latex_label=r"$\Phi_{r_0}$", unit=r"$\rm rad$", boundary="periodic"),
+            })
+        priors_in.update({
             "alpha": UniformDistribution(0, 2 * np.pi, name="right ascension", latex_label=r"$\alpha$", unit=r"$\rm rad$", boundary="periodic"),
             "sin_delta": UniformDistribution(-1 + EPS, 1 - EPS, name="sin declination", latex_label=r"$\sin \delta$", unit=None),
-            }
+            })
 
         return priors_in
 
@@ -99,7 +138,7 @@ class EMRIPrior(GFBasePrior):
             "cos_qK": "qK",
             "sin_delta": "delta",
         }
-
+        
         forward_transforms = {
             "m1": np.exp,  # M
             ("a", "xI0"): decouple_spin_sign,
@@ -113,6 +152,19 @@ class EMRIPrior(GFBasePrior):
             "qK": np.cos,  # qS
             "delta": np.sin,  # delta
         }
+
+        if self.sample_final_quantities:
+
+            key_map.update({
+                "T_pl": "p0",
+                "e_f": "e0",
+                "Phi_phi_f": "Phi_phi0",
+                "Phi_theta_f": "Phi_theta0",
+                "Phi_r_f": "Phi_r0",
+            })
+
+            forward_transforms[("m1", "m2", "a", "p0", "e0", "xI0", "Phi_phi0", "Phi_theta0", "Phi_r0")] = partial(evolve_emris_forward, traj=self.traj)
+            inverse_transforms[("m1", "m2", "a", "p0", "e0", "xI0", "Phi_phi0", "Phi_theta0", "Phi_r0")] = partial(evolve_emris_forward, traj=self.traj)
 
         transform_container = TransformContainer(
             input_basis=self.get_input_basis(),
