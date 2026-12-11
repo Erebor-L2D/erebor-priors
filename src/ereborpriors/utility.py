@@ -220,9 +220,10 @@ def build_sky_transformations(orbits: typing.Any, t_ref: float = 0.0):
 
 def _plunge_p(traj: EMRIInspiral, a: float, e: float, xI: float) -> float:
     """Radius at FEW's forward stopping surface for this trajectory model."""
+    buffer = traj.func.separatrix_buffer_dist
     if traj.enforce_schwarz_sep:
-        return 6 + 2 * e + traj.func.separatrix_buffer_dist
-    return traj.func.min_p(e=e, x=xI, a=a)
+        return 6 + 2 * e + buffer
+    return traj.func.min_p(e=e, x=xI, a=a, separatrix_buffer=buffer)
 
 def wrap_angle(angle: float | np.ndarray, period: float = 2 * np.pi) -> float | np.ndarray:
     """
@@ -318,9 +319,9 @@ def evolve_emri_backward(m1: float, m2: float, a: float, plunge_time: float, ef:
         raise ValueError("Backward trajectory ended before the requested duration.")
 
     phi0 = Phi_phi + dphi[-1]
-    # if x[-1] == -1:
-    #     # EMRIInspiral negates the input Phi_phi0 for x == -1.
-    #     phi0 = -phi0
+    if x[-1] == -1:
+        # EMRIInspiral negates the input Phi_phi0 for x == -1.
+        phi0 = -phi0
     return p[-1], e[-1], x[-1], *wrap_angle([phi0, Phi_theta + dtheta[-1], Phi_r + dr[-1]], 2 * np.pi)
 
 def evolve_emris_forward(m1: np.ndarray, m2: np.ndarray, a: np.ndarray, p0: np.ndarray, e0: np.ndarray, xI: np.ndarray, Phi_phi: np.ndarray, Phi_theta: np.ndarray, Phi_r: np.ndarray, traj: EMRIInspiral, err: float=1e-11) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

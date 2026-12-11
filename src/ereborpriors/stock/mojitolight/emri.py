@@ -9,6 +9,9 @@ from ereborpriors.base import GFBasePrior
 from ereborpriors.priors import UniformInComovingVolume
 from ereborpriors.utility import EPS, decouple_spin_sign, couple_spin_sign, evolve_emris_forward, evolve_emris_backward
 
+TRAJ_KWARGS = dict(buffer_length=100)
+TRAJ_ERR = 1e-8
+
 class EMRIPrior(GFBasePrior):
     """
     A class representing the EMRI prior, inheriting from GFBasePrior.
@@ -33,7 +36,7 @@ class EMRIPrior(GFBasePrior):
             from few.trajectory.inspiral import EMRIInspiral
             from few.trajectory.ode import KerrEccEqFlux
 
-            self.traj = EMRIInspiral(func=KerrEccEqFlux)
+            self.traj = EMRIInspiral(func=KerrEccEqFlux, **TRAJ_KWARGS)
 
     @classmethod
     def prior_factory(cls, sample_final_quantities: bool = False) -> EMRIPrior:
@@ -163,8 +166,8 @@ class EMRIPrior(GFBasePrior):
                 "Phi_r_f": "Phi_r0",
             })
 
-            forward_transforms[("m1", "m2", "a", "p0", "e0", "xI0", "Phi_phi0", "Phi_theta0", "Phi_r0")] = partial(evolve_emris_forward, traj=self.traj)
-            inverse_transforms[("m1", "m2", "a", "p0", "e0", "xI0", "Phi_phi0", "Phi_theta0", "Phi_r0")] = partial(evolve_emris_forward, traj=self.traj)
+            forward_transforms[("m1", "m2", "a", "p0", "e0", "xI0", "Phi_phi0", "Phi_theta0", "Phi_r0")] = partial(evolve_emris_forward, traj=self.traj, err=TRAJ_ERR)
+            inverse_transforms[("m1", "m2", "a", "p0", "e0", "xI0", "Phi_phi0", "Phi_theta0", "Phi_r0")] = partial(evolve_emris_forward, traj=self.traj, err=TRAJ_ERR)
 
         transform_container = TransformContainer(
             input_basis=self.get_input_basis(),
