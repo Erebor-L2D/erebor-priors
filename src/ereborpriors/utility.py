@@ -217,14 +217,6 @@ def build_sky_transformations(orbits: typing.Any, t_ref: float = 0.0):
 
     return to_lisa_wrap, from_lisa_wrap
 
-
-def _plunge_p(traj: EMRIInspiral, a: float, e: float, xI: float) -> float:
-    """Radius at FEW's forward stopping surface for this trajectory model."""
-    buffer = traj.func.separatrix_buffer_dist
-    if traj.enforce_schwarz_sep:
-        return 6 + 2 * e + buffer
-    return traj.func.min_p(e=e, x=xI, a=a, separatrix_buffer=buffer)
-
 def wrap_angle(angle: float | np.ndarray, period: float = 2 * np.pi) -> float | np.ndarray:
     """
     Wrap an angle to the range [0, period).
@@ -239,6 +231,12 @@ def wrap_angle(angle: float | np.ndarray, period: float = 2 * np.pi) -> float | 
     wrapped = np.remainder(angle, period)
     return np.where(wrapped == period, 0.0, wrapped)
 
+def _plunge_p(traj: EMRIInspiral, a: float, e: float, xI: float) -> float:
+    """Radius at FEW's forward stopping surface for this trajectory model."""
+    buffer = traj.func.separatrix_buffer_dist
+    if traj.enforce_schwarz_sep:
+        return 6 + 2 * e + buffer
+    return traj.func.min_p(e=e, x=xI, a=a, separatrix_buffer=buffer)
 
 def evolve_emri_forward(m1: float, m2: float, a: float, p0: float, e0: float, xI: float, Phi_phi: float, Phi_theta: float, Phi_r: float, traj: EMRIInspiral, err: float=1e-11) -> tuple[float, float, float, float, float, float]:
     """

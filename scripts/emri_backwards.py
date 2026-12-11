@@ -59,6 +59,12 @@ if __name__ == "__main__":
     Phi_theta = np.mod(Phi_theta, 2 * np.pi)
     Phi_phi = np.mod(Phi_phi, 2 * np.pi)
 
+    m1_f, m2_f, a_f, T_pl, e_f, xI_f, Phi_phi_f, Phi_theta_f, Phi_r_f = evolve_emris_forward(m1, m2, a, p0, e0, xI0, Phi_phi, Phi_theta, Phi_r, traj=traj, err=ERR)
+    final_phases = [Phi_phi_f, Phi_theta_f, Phi_r_f]
+    m1_b, m2_b, a_b, p0_b, e0_b, xI0_b, Phi_phi_b, Phi_theta_b, Phi_r_b = evolve_emris_backward(
+            m1_f, m2_f, a_f, T_pl, e_f, xI_f, *final_phases, traj=traj, err=ERR
+        )
+
     print("Evolving EMRIs forward...")
     tic = time.time()
     m1_f, m2_f, a_f, T_pl, e_f, xI_f, Phi_phi_f, Phi_theta_f, Phi_r_f = evolve_emris_forward(m1, m2, a, p0, e0, xI0, Phi_phi, Phi_theta, Phi_r, traj=traj, err=ERR)
