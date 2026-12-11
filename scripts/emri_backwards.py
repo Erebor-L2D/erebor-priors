@@ -8,12 +8,12 @@ import h5py
 
 ATOL, RTOL = 1e-5, 1e-5
 PHASE_ATOL = 1e-4  # radians after a full forward and backward integration
-ERR = 1e-13
+ERR = 1e-5
 
 import time
 
-CATALOG_PATH = "/Volumes/as_storage/mojito/mojito_light_2p5s/catalogues/emri_cat_mojito_lite_processed_MT.hdf5"
-
+CATALOG_PATH_LOCAL = "/Volumes/as_storage/mojito/mojito_light_2p5s/catalogues/emri_cat_mojito_lite_processed_MT.hdf5"
+CATALOG_PATH_CLUSTER = "/data/asantini/globalfit/MOJITO_DATA/mojito_light_2p5s/catalogues/emri_cat_mojito_lite_processed_MT.hdf5"
 
 parameters = ["PrimaryMassSSBFrame", "SecondaryMassSSBFrame", "PrimarySpinParameter", "SemiLatusRectum", "Eccentricity", "InclinationAngle", "LuminosityDistance", "RightAscension", "Declination", "TimeCoalescenceSSBFrame", "PolarAnglePrimarySpin", "AzimuthalAnglePrimarySpin", "AzimuthalPhase", "PolarPhase", "RadialPhase",]
 
@@ -37,8 +37,12 @@ def read_catalog(catalog_path):
 
 if __name__ == "__main__":
     # Read the EMRI catalog
-    emri_params = read_catalog(CATALOG_PATH)
-    traj = EMRIInspiral(func=KerrEccEqFlux)
+    try:
+        emri_params = read_catalog(CATALOG_PATH_LOCAL)
+    except FileNotFoundError:
+        emri_params = read_catalog(CATALOG_PATH_CLUSTER)
+
+    traj = EMRIInspiral(func=KerrEccEqFlux, buffer_length=100)
 
 
     m1 = emri_params[:, 0]
