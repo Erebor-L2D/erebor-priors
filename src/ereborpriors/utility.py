@@ -185,15 +185,37 @@ def ten_to_x(x: float | np.ndarray) -> float | np.ndarray:
 def decouple_spin_sign(a, xI0):
         # Decouple the spin sign from a
 
-        xI0 = np.sign(a) * 1.0  # inclination is either 1 or -1 depending on the sign of a
-        a = np.abs(a)  # take the absolute value of a
-        return a, xI0
+        xI0_out = np.sign(a) * 1.0  # inclination is either 1 or -1 depending on the sign of a
+        a_out = np.abs(a)  # take the absolute value of a
+        return a_out, xI0_out
 
 def couple_spin_sign(a, xI0):
     # Couple the spin sign back into a
-    a = np.sign(xI0) * a  # restore the sign of a based on xI0
+    a_out = np.sign(xI0) * a  # restore the sign of a based on xI0
     xI0 = 1.0
-    return a, xI0
+    return a_out, xI0
+
+def build_sky_transformations(orbits: typing.Any, t_ref: float = 0.0):
+    """
+    Build the sky transformations between the ICRS and LISA frames.
+
+    Args:
+        orbits (typing.Any): The ``lisatools`` orbits information.
+        t_ref (float): The reference time for the transformations.
+
+    Returns:
+        tuple[callable, callable]: A tuple containing the functions to transform from the ICRS frame to the LISA frame and vice versa.
+    """
+    try:
+        from lisatools.sources.utils import to_lisa_frame, from_lisa_frame
+    except ImportError as e:
+        raise ImportError("The lisatools package is required for sky transformations. Please install it.") from e
+    from functools import partial
+
+    to_lisa_wrap = partial(to_lisa_frame, orbits=orbits, t_ref=t_ref)
+    from_lisa_wrap = partial(from_lisa_frame, orbits=orbits, t_ref=t_ref)
+
+    return to_lisa_wrap, from_lisa_wrap
 
 
 def _plunge_p(traj: EMRIInspiral, a: float, e: float, xI: float) -> float:
