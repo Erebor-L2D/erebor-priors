@@ -312,11 +312,8 @@ class ChirpMassEtaUniformComponentMasses(JointPrior):
             m2_min (float): Minimum secondary (lighter) mass (Msun).
             m2_max (float): Maximum secondary (lighter) mass (Msun).
             names (Sequence[str]): Parameter names of the two columns. Default ("Mc", "eta").
-            num_grid (int): Number of evenly spaced eta nodes for the tabulated eta inverse CDF.
-                Default 100000. The trapezoid CDF resolves the eta -> 0.25 spike only when the
-                spacing (eta_max - eta_min) / num_grid is no coarser than 0.25 - eta_max; at the
-                default this holds for eta_max = 0.249999 but not 0.2499999 (rvs then slightly
-                over-samples eta near eta_max; logpdf is unaffected).
+            num_grid (int): Number of nodes for the tabulated eta inverse CDF, evenly spaced in
+                q^(-1/5) (see ``_setup_eta_sampler``). Default 100000.
             **kwargs: Additional keyword arguments for the JointPrior.
         """
         if not 0 < mc_min < mc_max:
@@ -412,19 +409,38 @@ class ChirpMassEtaUniformComponentMasses(JointPrior):
         return float(area)
 
     def _setup_eta_sampler(self):
+        """Tabulate the CDF of eta ∝ eta^-6/5 (1-4 eta)^-1/2 for inverse-CDF sampling by linear
+        interpolation.
 
-        """Tabulate the CDF of eta ∝ eta^-6/5 (1-4 eta)^-1/2 on an evenly spaced eta grid, for
-        inverse-CDF sampling by linear interpolation (monotone, so draws cannot overshoot
-        [eta_min, eta_max])."""
+        The eta density diverges at eta -> 0 and eta -> 1/4, so a trapezoid CDF on an even eta grid
+        over-weights the edge cells (seen as a spurious spike at q -> 1). Instead, the grid is even in
+        u = q^(-1/5), with q = m2/m1 and eta = q / (1 + q)^2:
 
-        eta_grid = np.linspace(self.eta_min, self.eta_max, self.num_grid)
+            p(q) ∝ q^(-6/5) (1 + q)^(2/5)   (d eta/dq cancels the eta -> 1/4 divergence)
+            p(u) ∝ (1 + q)^(2/5)            (du ∝ q^(-6/5) dq absorbs the q -> 0 divergence)
 
-        density = eta_grid ** (-6 / 5) * (1 - 4 * eta_grid) ** (-1 / 2)
+        p(u) only varies between 1 and 2^(2/5) ~ 1.32, so the trapezoid rule is accurate everywhere, 
+        i.e. there are no coordinate singularities in the trapezoid CDF for this. 
+        """
 
-        # Trapezoid CDF, anchored at 0 at eta_min.
-        cdf = np.concatenate(([0.0], np.cumsum(0.5 * (density[1:] + density[:-1]) * np.diff(eta_grid))))
+        def q_of_eta(eta):
+            # Equivalent to (1 - s) / (1 + s) with s = sqrt(1 - 4 eta), but stable for small eta.
+            return 4 * eta / (1 + np.sqrt(1 - 4 * eta)) ** 2
 
-        self._eta_grid = self.xp.asarray(eta_grid)
+        # The mass cuts exclude q < m2_min / m1_max, so don't waste draws there.
+        q_min = max(q_of_eta(self.eta_min), self.m2_min / self.m1_max)
+        q_max = q_of_eta(self.eta_max)
+
+        # u increases as q (and eta) decreases: the grid runs from eta_max down to eta_min.
+        u_grid = np.linspace(q_max ** (-1 / 5), q_min ** (-1 / 5), self.num_grid)
+        q_grid = u_grid ** (-5.0)
+        density = (1 + q_grid) ** (2 / 5)
+
+        # Trapezoid CDF in u, anchored at 0 at eta_max.
+        cdf = np.concatenate(([0.0], np.cumsum(0.5 * (density[1:] + density[:-1]) * np.diff(u_grid))))
+
+        # Store eta at each node, so rvs interpolates directly from the CDF to eta.
+        self._eta_grid = self.xp.asarray(q_grid / (1 + q_grid) ** 2)
 
         self._eta_cdf = self.xp.asarray(cdf / cdf[-1])
 
